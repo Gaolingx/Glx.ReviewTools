@@ -1,9 +1,22 @@
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { readState } from './global-setup';
 
 const state = readState();
+const shotDir = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '..',
+  '..',
+  'docs',
+  'screenshots',
+);
+
+function shot(page: Page, name: string): Promise<Buffer> {
+  fs.mkdirSync(shotDir, { recursive: true });
+  return page.screenshot({ path: path.join(shotDir, `${name}.png`), fullPage: false });
+}
 
 test.describe.serial('完整用户流程：工作区 → 项目 → 提审 → 审核 → 交付', () => {
   let creator: Page;
@@ -48,6 +61,7 @@ test.describe.serial('完整用户流程：工作区 → 项目 → 提审 → �
     await creator.getByRole('button', { name: '创建项目' }).click();
     await expect(creator.getByRole('heading', { name: projectName })).toBeVisible();
     await expect(creator.getByText('还没有提交审核').first()).toBeVisible();
+    await shot(creator, '01-创作者-新建项目');
   });
 
   test('2. 手机通过配对码加入，创作者授权', async () => {
@@ -83,6 +97,7 @@ test.describe.serial('完整用户流程：工作区 → 项目 → 提审 → �
 
     await expect(creator.getByText('本次将提交 8 个文件')).toBeVisible();
     await expect(creator.getByText('宣传片.webm').first()).toBeVisible();
+    await shot(creator, '03-创作者-提交审核');
 
     await creator.locator('.checkbox-row', { hasText: '我的手机' }).locator('input').check();
     await creator
@@ -93,6 +108,7 @@ test.describe.serial('完整用户流程：工作区 → 项目 → 提审 → �
     await expect(creator.getByText('V01（最新）')).toBeVisible();
     await expect(creator.getByRole('button', { name: /V01（最新）/ })).toBeVisible();
 
+    await shot(creator, '04-创作者-版本与反馈');
     // 提审阶段文件不会进入接收电脑
     const received = fs.readdirSync(state.receiveRoot);
     expect(received).toHaveLength(0);
@@ -118,6 +134,7 @@ test.describe.serial('完整用户流程：工作区 → 项目 → 提审 → �
     const after = await video.evaluate((element: HTMLVideoElement) => element.currentTime);
     expect(after).toBeGreaterThan(before);
 
+    await shot(reviewer, '05-审核端-视频预览');
     // 时间码评论
     await video.evaluate((element: HTMLVideoElement) => {
       element.pause();
@@ -171,6 +188,7 @@ test.describe.serial('完整用户流程：工作区 → 项目 → 提审 → �
     await expect(reviewer.getByText('无法直接在浏览器里预览')).toBeVisible();
     await expect(reviewer.getByText('创作者没有为这台设备开启下载权限')).toBeVisible();
 
+    await shot(reviewer, '06-审核端-无法预览的文件');
     // 标记需要修改
     await reviewer.locator('.list-item', { hasText: '宣传片.webm' }).click();
     await reviewer.getByRole('button', { name: '需要修改', exact: true }).click();
@@ -221,6 +239,7 @@ test.describe.serial('完整用户流程：工作区 → 项目 → 提审 → �
     await expect(reviewer.getByText('这里画面需要更亮一些')).toBeVisible();
 
     await reviewer.getByRole('button', { name: /V02（当前）/ }).click();
+    await shot(reviewer, '08-审核端-历史版本与评论');
     await reviewer.getByRole('button', { name: '全部通过', exact: true }).click();
     await expect(reviewer.getByText('审核通过').first()).toBeVisible();
   });
@@ -256,6 +275,7 @@ test.describe.serial('完整用户流程：工作区 → 项目 → 提审 → �
     const targetText = await successNotice.innerText();
     expect(targetText).toContain('V02');
 
+    await shot(creator, '07-创作者-正式交付成功');
     // 接收电脑上的文件与被批准的版本一致（路径以界面显示的保存位置为准）
     const deliveredDir = targetText.split('：').pop()?.trim() ?? '';
     expect(deliveredDir.startsWith(state.receiveRoot)).toBe(true);

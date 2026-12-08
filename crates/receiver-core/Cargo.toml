@@ -24,3 +24,4 @@ tracing = "0.1"
 uuid = { version = "1", features = ["v4", "serde"] }
 if-addrs = "0.16"
 rand = "0.10.4"
+tower-http = { version = "0.7.1", features = ["cors"] }

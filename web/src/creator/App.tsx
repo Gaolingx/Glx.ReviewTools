@@ -116,10 +116,17 @@ export default function App() {
 
   useEffect(() => {
     if (!api) return;
+    const client = api;
     let cancelled = false;
     async function load() {
       try {
-        await Promise.all([refreshStatus(), refreshProjects(), refreshDevices()]);
+        const nextStatus = await client.get<ServerStatus>('/api/admin/status');
+        if (cancelled) return;
+        setStatus(nextStatus);
+        // 还没有工作区时，项目与设备列表本来就为空，不需要请求也不会报错。
+        if (nextStatus.workspace) {
+          await Promise.all([refreshProjects(), refreshDevices()]);
+        }
       } catch (error) {
         if (!cancelled) notify(errorMessage(error), 'error');
       } finally {
@@ -127,18 +134,19 @@ export default function App() {
       }
     }
     load();
-    const unsubscribe = api.subscribe('/api/events', (event) => {
+    const quiet = (promise: Promise<unknown>) => promise.catch(() => undefined);
+    const unsubscribe = client.subscribe('/api/events', (event) => {
       if (event.kind.startsWith('device')) {
-        refreshDevices();
+        quiet(refreshDevices());
       } else if (event.kind.startsWith('version') || event.kind.startsWith('comment')) {
-        refreshProjects();
+        quiet(refreshProjects());
         window.dispatchEvent(new CustomEvent('glx:version-changed', { detail: event }));
       } else if (event.kind.startsWith('delivery')) {
         window.dispatchEvent(new CustomEvent('glx:delivery-changed', { detail: event }));
       }
     });
     const timer = window.setInterval(() => {
-      refreshDevices();
+      quiet(refreshDevices());
     }, 15000);
     return () => {
       cancelled = true;

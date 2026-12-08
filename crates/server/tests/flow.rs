@@ -5,6 +5,13 @@ use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
+/// 接收端会占用固定的局域网发现端口，因此这些测试需要串行执行。
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn serial_lock() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("glx-review-test-{tag}-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -78,6 +85,7 @@ async fn setup() -> Ctx {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn full_review_and_delivery_flow() {
+    let _guard = serial_lock();
     let ctx = setup().await;
     let admin = ctx.admin_token.clone();
 
@@ -502,6 +510,7 @@ async fn full_review_and_delivery_flow() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn restart_keeps_all_records() {
+    let _guard = serial_lock();
     let data_dir = temp_dir("persist-server-data");
     let workspace = temp_dir("persist-workspace");
 
@@ -630,4 +639,319 @@ async fn restart_keeps_all_records() {
     assert!(status["workspace"]["path"].is_string(), "应当记住工作区");
 
     server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unapproved_version_cannot_be_delivered_and_pairing_can_be_denied() {
+    let _guard = serial_lock();
+    let ctx = setup().await;
+    let admin = ctx.admin_token.clone();
+
+    let workspace = temp_dir("guard-workspace");
+    let (status, _) = call(
+        &ctx,
+        reqwest::Method::POST,
+        "/api/admin/workspace",
+        Some(&admin),
+        Some(json!({ "path": workspace.to_string_lossy() })),
+    )
+    .await;
+    assert_eq!(status, 200);
+
+    let (_, project) = call(
+        &ctx,
+        reqwest::Method::POST,
+        "/api/projects",
+        Some(&admin),
+        Some(json!({ "project_date": "2026-12-08", "brand": "品牌", "name": "守卫项目" })),
+    )
+    .await;
+    let project_id = project["id"].as_str().unwrap().to_string();
+
+    let (_, server_status) = call(&ctx, reqwest::Method::GET, "/api/admin/status", Some(&admin), None).await;
+    let code = server_status["pairing"]["code"].as_str().unwrap().to_string();
+    let (_, join) = call(
+        &ctx,
+        reqwest::Method::POST,
+        "/api/review/join",
+        None,
+        Some(json!({ "code": code, "device_name": "审核手机", "platform": "iOS" })),
+    )
+    .await;
+    let device_id = join["device_id"].as_str().unwrap().to_string();
+    call(
+        &ctx,
+        reqwest::Method::POST,
+        &format!("/api/devices/{device_id}/authorize"),
+        Some(&admin),
+        None,
+    )
+    .await;
+
+    let source = temp_dir("guard-source");
+    std::fs::write(source.join("a.txt"), b"content").unwrap();
+    let (_, version) = call(
+        &ctx,
+        reqwest::Method::POST,
+        &format!("/api/projects/{project_id}/versions"),
+        Some(&admin),
+        Some(json!({
+            "items": [{ "path": source.join("a.txt").to_string_lossy(), "is_dir": false }],
+            "note": "未审核的版本",
+            "reviewer_device_ids": [device_id]
+        })),
+    )
+    .await;
+    let version_id = version["version"]["id"].as_str().unwrap().to_string();
+    assert_eq!(version["version"]["status"], json!("submitted"));
+
+    // 接收端拒绝配对：创作者侧得到明确提示
+    let (_, found) = call(&ctx, reqwest::Method::GET, "/api/devices/discover", Some(&admin), None).await;
+    let host = found[0]["host"].as_str().unwrap().to_string();
+    let port = found[0]["port"].as_u64().unwrap();
+
+    let receiver_admin = ctx.receiver_token.clone();
+    let receiver_base = ctx.receiver.base_url();
+    let client = ctx.client.clone();
+    let deny_task = tokio::spawn(async move {
+        for _ in 0..60 {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            let snapshot: Value = client
+                .get(format!("{receiver_base}/local/status"))
+                .bearer_auth(&receiver_admin)
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if let Some(request) = snapshot["pair_requests"].as_array().and_then(|a| a.first()) {
+                let id = request["request_id"].as_str().unwrap().to_string();
+                client
+                    .post(format!("{receiver_base}/local/pair-requests/{id}/deny"))
+                    .bearer_auth(&receiver_admin)
+                    .send()
+                    .await
+                    .unwrap();
+                return true;
+            }
+        }
+        false
+    });
+    let (status, denied) = call(
+        &ctx,
+        reqwest::Method::POST,
+        "/api/devices/receivers/connect",
+        Some(&admin),
+        Some(json!({ "host": host, "port": port })),
+    )
+    .await;
+    assert!(deny_task.await.unwrap());
+    assert_eq!(status, 400, "被拒绝的配对应当失败：{denied}");
+    assert!(denied["error"]["message"].as_str().unwrap().contains("拒绝"));
+
+    // 正常配对后，未审核通过的版本仍然不能交付
+    let receiver_admin = ctx.receiver_token.clone();
+    let receiver_base = ctx.receiver.base_url();
+    let client = ctx.client.clone();
+    let approve_task = tokio::spawn(async move {
+        for _ in 0..60 {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            let snapshot: Value = client
+                .get(format!("{receiver_base}/local/status"))
+                .bearer_auth(&receiver_admin)
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if let Some(request) = snapshot["pair_requests"].as_array().and_then(|a| a.first()) {
+                let id = request["request_id"].as_str().unwrap().to_string();
+                client
+                    .post(format!("{receiver_base}/local/pair-requests/{id}/approve"))
+                    .bearer_auth(&receiver_admin)
+                    .send()
+                    .await
+                    .unwrap();
+                return true;
+            }
+        }
+        false
+    });
+    let (status, device) = call(
+        &ctx,
+        reqwest::Method::POST,
+        "/api/devices/receivers/connect",
+        Some(&admin),
+        Some(json!({ "host": host, "port": port })),
+    )
+    .await;
+    assert_eq!(status, 200, "配对应当成功：{device}");
+    assert!(approve_task.await.unwrap());
+    let receiver_device_id = device["id"].as_str().unwrap().to_string();
+
+    let (status, refused) = call(
+        &ctx,
+        reqwest::Method::POST,
+        "/api/deliveries",
+        Some(&admin),
+        Some(json!({ "version_id": version_id, "device_id": receiver_device_id })),
+    )
+    .await;
+    assert_eq!(status, 400, "未通过的版本不能交付：{refused}");
+    assert!(refused["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("审核通过"));
+
+    // 接收目录里不应出现任何文件
+    let entries: Vec<_> = std::fs::read_dir(ctx.receiver.state.receive_root())
+        .unwrap()
+        .collect();
+    assert!(entries.is_empty(), "提审阶段不应把文件送到接收电脑");
+
+    ctx.server.shutdown().await;
+    ctx.receiver.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn receiver_supports_resume_and_rejects_wrong_offsets() {
+    let _guard = serial_lock();
+    let ctx = setup().await;
+    let base = ctx.receiver.base_url();
+    let client = ctx.client.clone();
+
+    // 直接向接收端发起一次配对并批准，拿到配对令牌
+    let request_id = uuid::Uuid::new_v4().to_string();
+    let response = client
+        .post(format!("{base}/v1/pair/request"))
+        .json(&json!({
+            "request_id": request_id,
+            "creator_name": "测试创作者",
+            "server_id": "test-server"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert!(response.status().is_success());
+
+    let response = client
+        .post(format!("{base}/local/pair-requests/{request_id}/approve"))
+        .bearer_auth(&ctx.receiver_token)
+        .send()
+        .await
+        .unwrap();
+    assert!(response.status().is_success());
+
+    let status: Value = client
+        .get(format!("{base}/v1/pair/status?request_id={request_id}"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = status["token"].as_str().unwrap().to_string();
+
+    let content = vec![7u8; 10 * 1024];
+    let sha = {
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        hasher.update(&content);
+        hex::encode(hasher.finalize())
+    };
+
+    let response = client
+        .post(format!("{base}/v1/deliveries"))
+        .bearer_auth(&token)
+        .json(&json!({
+            "delivery_id": "resume-test",
+            "project_name": "续传项目",
+            "version_label": "V01",
+            "total_bytes": content.len(),
+            "files": [{
+                "file_id": "file-1",
+                "rel_path": "目录/大文件.bin",
+                "size": content.len(),
+                "sha256": sha
+            }]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert!(response.status().is_success(), "创建交付失败");
+
+    // 先传前半段（模拟传输中断）
+    let half = content.len() / 2;
+    let response = client
+        .put(format!("{base}/v1/deliveries/resume-test/files/file-1"))
+        .bearer_auth(&token)
+        .header("Content-Range", format!("bytes 0-{}/{}", half - 1, content.len()))
+        .body(content[..half].to_vec())
+        .send()
+        .await
+        .unwrap();
+    assert!(response.status().is_success());
+
+    // 接收端记录了已收到的字节数，续传从这里继续
+    let state: Value = client
+        .get(format!("{base}/v1/deliveries/resume-test"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(state["files"][0]["received_bytes"], json!(half as i64));
+
+    // 位置不对的写入会被明确拒绝，而不是覆盖或假装成功
+    let response = client
+        .put(format!("{base}/v1/deliveries/resume-test/files/file-1"))
+        .bearer_auth(&token)
+        .header("Content-Range", format!("bytes 0-9/{}", content.len()))
+        .body(content[..10].to_vec())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 409, "偏移不匹配应当被拒绝");
+
+    // 未收完时不能提交
+    let response = client
+        .post(format!("{base}/v1/deliveries/resume-test/commit"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 409, "未收完不应允许提交");
+
+    // 续传剩余部分并提交
+    let response = client
+        .put(format!("{base}/v1/deliveries/resume-test/files/file-1"))
+        .bearer_auth(&token)
+        .header(
+            "Content-Range",
+            format!("bytes {}-{}/{}", half, content.len() - 1, content.len()),
+        )
+        .body(content[half..].to_vec())
+        .send()
+        .await
+        .unwrap();
+    assert!(response.status().is_success());
+
+    let response = client
+        .post(format!("{base}/v1/deliveries/resume-test/commit"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert!(response.status().is_success(), "提交应当成功");
+    let body: Value = response.json().await.unwrap();
+    let target = body["target_path"].as_str().unwrap().to_string();
+    let delivered = std::fs::read(std::path::Path::new(&target).join("目录").join("大文件.bin")).unwrap();
+    assert_eq!(delivered, content, "续传后的文件必须与原始内容一致");
+
+    ctx.server.shutdown().await;
+    ctx.receiver.shutdown().await;
 }

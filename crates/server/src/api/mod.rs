@@ -5,6 +5,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::Router;
+use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 
 use crate::auth;
 use crate::error::ApiError;
@@ -39,6 +40,26 @@ fn query_token(uri: &axum::http::Uri) -> Option<String> {
         }
     }
     None
+}
+
+/// 桌面端窗口（tauri://localhost）与本机浏览器需要跨域访问本机接口；
+/// 只放行本机来源，局域网中的其他设备仍然必须持有令牌。
+pub fn local_cors() -> CorsLayer {
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::predicate(|origin, _| {
+            origin.to_str().map(is_local_origin).unwrap_or(false)
+        }))
+        .allow_methods(Any)
+        .allow_headers(Any)
+        .expose_headers(Any)
+}
+
+fn is_local_origin(origin: &str) -> bool {
+    origin.starts_with("http://tauri.localhost")
+        || origin.starts_with("tauri://localhost")
+        || origin.starts_with("http://127.0.0.1:")
+        || origin.starts_with("http://localhost:")
+        || origin.starts_with("http://[::1]:")
 }
 
 async fn health() -> axum::Json<serde_json::Value> {
@@ -101,5 +122,6 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/review/events", get(events::device_events))
         .merge(admin_routes)
         .fallback(crate::web::handle)
+        .layer(local_cors())
         .with_state(state)
 }

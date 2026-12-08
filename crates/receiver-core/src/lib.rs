@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use axum::routing::{get, post, put};
 use axum::Router;
+use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use tokio::net::UdpSocket;
 
 pub use state::{ReceiverConfig, ReceiverState};
@@ -144,6 +145,23 @@ pub fn build_router(state: Arc<ReceiverState>) -> Router {
             post(api::local_revoke_creator),
         )
         .route("/local/config", post(api::local_update_config))
+        .layer(
+            CorsLayer::new()
+                .allow_origin(AllowOrigin::predicate(|origin, _| {
+                    origin
+                        .to_str()
+                        .map(|value| {
+                            value.starts_with("http://tauri.localhost")
+                                || value.starts_with("tauri://localhost")
+                                || value.starts_with("http://127.0.0.1:")
+                                || value.starts_with("http://localhost:")
+                        })
+                        .unwrap_or(false)
+                }))
+                .allow_methods(Any)
+                .allow_headers(Any)
+                .expose_headers(Any),
+        )
         .with_state(state)
 }
 
