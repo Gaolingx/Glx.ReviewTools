@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ClipboardCheck, LogOut, ShieldAlert, Smartphone } from 'lucide-react';
-import { ApiClient, errorMessage } from '../shared/api';
+import { ApiClient, ApiError, errorMessage } from '../shared/api';
 import { Button, Card, Loading, Notice } from '../shared/components';
 import { detectPlatform } from '../shared/format';
 import type { Device } from '../shared/types';
@@ -14,6 +14,7 @@ export default function App() {
   const [device, setDevice] = useState<Device | null>(null);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [connectionError, setConnectionError] = useState<string | null>(null);
   const [route, setRoute] = useState(() => window.location.hash.replace(/^#/, '') || '/tasks');
 
   const api = token ? new ApiClient(window.location.origin, token) : null;
@@ -30,9 +31,15 @@ export default function App() {
       const session = await api.get<Device>('/api/review/session');
       setDevice(session);
       setError(null);
+      setConnectionError(null);
     } catch (err) {
-      setError(errorMessage(err));
-      setDevice(null);
+      // 凭证失效才需要重新加入；网络暂时中断时保留身份并自动重试。
+      if (err instanceof ApiError && err.status === 401) {
+        setError(errorMessage(err));
+        setDevice(null);
+      } else {
+        setConnectionError(errorMessage(err));
+      }
     } finally {
       setReady(true);
     }
@@ -63,10 +70,17 @@ export default function App() {
     }} />;
   }
 
-  if (!ready) {
+  if (!ready || (!device && connectionError && !error)) {
     return (
       <div className="page" style={{ maxWidth: 560 }}>
-        <Loading label="正在连接创作者电脑…" />
+        <Card className="stack">
+          <Loading label="正在连接创作者电脑…" />
+          {connectionError ? (
+            <Notice tone="amber">
+              与创作者电脑的连接暂时中断（{connectionError}）。请确认手机和电脑在同一个 Wi-Fi，页面会自动重试。
+            </Notice>
+          ) : null}
+        </Card>
       </div>
     );
   }
@@ -149,6 +163,12 @@ export default function App() {
           退出
         </Button>
       </div>
+
+      {connectionError ? (
+        <Notice tone="amber">
+          与创作者电脑的连接暂时中断，正在自动重试…（{connectionError}）
+        </Notice>
+      ) : null}
 
       {versionMatch ? (
         <VersionView api={api!} versionId={versionMatch[1]} device={device} />
