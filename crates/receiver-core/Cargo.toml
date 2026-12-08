@@ -1,0 +1,26 @@
+[package]
+name = "glx-review-receiver-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "局域网提审工具 — 接收端服务（笔记本）"
+
+[lib]
+name = "glx_review_receiver_core"
+path = "src/lib.rs"
+
+[dependencies]
+axum = "0.8"
+chrono = { version = "0.4", features = ["serde"] }
+fs2 = "0.4"
+futures-core = "0.3"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["full"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+tracing = "0.1"
+uuid = { version = "1", features = ["v4", "serde"] }
+if-addrs = "0.16"
+rand = "0.10.4"

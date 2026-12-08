@@ -1,0 +1,12 @@
+# Rust
+/target/
+# 前端
+node_modules/
+web/dist/
+!web/dist/.gitkeep
+# 测试产物
+/test-results/
+/playwright-report/
+*.log
+# 本机数据
+/.glx-review/
