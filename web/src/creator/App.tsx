@@ -302,6 +302,7 @@ function TopBar() {
           return (
             <Button
               key={tab.path}
+              data-testid={`nav-${tab.path.replace('/', '')}`}
               variant={active ? 'primary' : 'secondary'}
               size="small"
               onClick={() => route.navigate(tab.path)}

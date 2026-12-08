@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ClipboardCheck, LogOut, ShieldAlert, Smartphone } from 'lucide-react';
 import { ApiClient, ApiError, errorMessage } from '../shared/api';
 import { Button, Card, Loading, Notice } from '../shared/components';
@@ -17,7 +17,11 @@ export default function App() {
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [route, setRoute] = useState(() => window.location.hash.replace(/^#/, '') || '/tasks');
 
-  const api = token ? new ApiClient(window.location.origin, token) : null;
+  // 客户端必须保持稳定，否则每次渲染都会新建一条事件流连接。
+  const api = useMemo(
+    () => (token ? new ApiClient(window.location.origin, token) : null),
+    [token],
+  );
 
   useEffect(() => {
     const onChange = () => setRoute(window.location.hash.replace(/^#/, '') || '/tasks');

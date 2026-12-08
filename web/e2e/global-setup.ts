@@ -1,4 +1,5 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execSync, spawn, type ChildProcess } from 'node:child_process';
+import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,8 +8,17 @@ import { chromium } from '@playwright/test';
 
 export const SERVER_PORT = 18801;
 export const RECEIVER_PORT = 18802;
+export const RECEIVER_UI_PORT = 18804;
 
 export interface E2EState {
+  receiverUiUrl: string;
+  receiverUiBase: string;
+  receiverUiAdminToken: string;
+  receiverUiReceiveRoot: string;
+  receiverUiData: string;
+  receiverUiPid: number;
+  serverData: string;
+  receiverData: string;
   baseUrl: string;
   adminToken: string;
   receiverAdminToken: string;
@@ -45,6 +55,30 @@ export async function waitForHealth(url: string, timeoutMs = 30_000): Promise<vo
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
   throw new Error(`等待服务启动超时：${url}`);
+}
+
+/** 接收端界面在桌面外壳里运行；测试时用一个极简静态服务把同一份构建产物提供给浏览器。 */
+function startStaticServer(root: string, port: number): Promise<http.Server> {
+  const types: Record<string, string> = {
+    '.html': 'text/html; charset=utf-8',
+    '.js': 'text/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.svg': 'image/svg+xml',
+  };
+  const server = http.createServer((request, response) => {
+    const urlPath = decodeURIComponent((request.url ?? '/').split('?')[0]);
+    const file = path.join(root, urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, ''));
+    if (!file.startsWith(root) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+      response.writeHead(404);
+      response.end('not found');
+      return;
+    }
+    response.writeHead(200, {
+      'Content-Type': types[path.extname(file)] ?? 'application/octet-stream',
+    });
+    fs.createReadStream(file).pipe(response);
+  });
+  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve(server)));
 }
 
 function startProcess(command: string, args: string[]): ChildProcess {
@@ -149,7 +183,29 @@ trailer << /Root 1 0 R >>
   fs.writeFileSync(path.join(sourceDir, '宣传片.webm'), Buffer.from(media.video, 'base64'));
 }
 
+/**
+ * 连续多次运行测试会留下大量 TIME_WAIT 连接，可能耗尽本机临时端口。
+ * 启动前先等端口池恢复，避免出现难以理解的 EADDRINUSE 失败。
+ */
+async function waitForPortHeadroom(limit = 8000, attempts = 24): Promise<void> {
+  const newline = String.fromCharCode(10);
+  const count = (): number => {
+    try {
+      const command = process.platform === 'win32' ? 'netstat -ano' : 'netstat -an';
+      const output = execSync(command, { encoding: 'utf-8', maxBuffer: 64 * 1024 * 1024 });
+      return output.split(newline).filter((line) => line.includes('TIME_WAIT')).length;
+    } catch {
+      return 0;
+    }
+  };
+  for (let index = 0; index < attempts; index += 1) {
+    if (count() < limit) return;
+    await new Promise((resolve) => setTimeout(resolve, 5000));
+  }
+}
+
 export default async function globalSetup(): Promise<void> {
+  await waitForPortHeadroom();
   const stamp = Date.now();
   const home = os.homedir();
   const workspace = path.join(home, `glx-e2e-workspace-${stamp}`);
@@ -157,11 +213,15 @@ export default async function globalSetup(): Promise<void> {
   const receiveRoot = path.join(home, `glx-e2e-received-${stamp}`);
   const serverData = path.join(os.tmpdir(), `glx-e2e-server-${stamp}`);
   const receiverData = path.join(os.tmpdir(), `glx-e2e-receiver-${stamp}`);
+  const receiverUiData = path.join(os.tmpdir(), `glx-e2e-receiver-ui-${stamp}`);
+  const receiverUiReceiveRoot = path.join(home, `glx-e2e-received-ui-${stamp}`);
 
   fs.mkdirSync(workspace, { recursive: true });
   fs.mkdirSync(receiveRoot, { recursive: true });
   fs.mkdirSync(serverData, { recursive: true });
   fs.mkdirSync(receiverData, { recursive: true });
+  fs.mkdirSync(receiverUiData, { recursive: true });
+  fs.mkdirSync(receiverUiReceiveRoot, { recursive: true });
   await generateFixtures(source);
 
   const server = startProcess(binary('review-server'), [
@@ -180,6 +240,16 @@ export default async function globalSetup(): Promise<void> {
     '--auto-approve',
   ]);
 
+  // 第二个接收端实例不自动批准配对，用于验证接收端界面的人工确认流程。
+  const receiverUiProcess = startProcess(binary('receiver-service'), [
+    '--port',
+    String(RECEIVER_UI_PORT),
+    '--data-dir',
+    receiverUiData,
+    '--receive-root',
+    receiverUiReceiveRoot,
+  ]);
+
   await waitForHealth(`http://127.0.0.1:${SERVER_PORT}/api/health`);
   await waitForHealth(`http://127.0.0.1:${RECEIVER_PORT}/local/status`, 30_000).catch(() => {
     // /local/status 需要凭证，这里只确认端口已经监听
@@ -191,6 +261,9 @@ export default async function globalSetup(): Promise<void> {
   const receiverConfig = JSON.parse(
     fs.readFileSync(path.join(receiverData, 'receiver.json'), 'utf-8'),
   ) as { admin_token: string };
+  const receiverUiConfig = JSON.parse(
+    fs.readFileSync(path.join(receiverUiData, 'receiver.json'), 'utf-8'),
+  ) as { admin_token: string };
 
   const tokenCheck = await fetch(`http://127.0.0.1:${SERVER_PORT}/api/admin/status`, {
     headers: { Authorization: `Bearer ${serverConfig.admin_token}` },
@@ -201,7 +274,22 @@ export default async function globalSetup(): Promise<void> {
     );
   }
 
+  const receiverUiPort = 18803;
+  const receiverUi = await startStaticServer(
+    path.join(projectRoot, 'web', 'dist', 'receiver'),
+    receiverUiPort,
+  );
+  (globalThis as { __glxStaticServer?: http.Server }).__glxStaticServer = receiverUi;
+
   const state: E2EState = {
+    receiverUiUrl: `http://127.0.0.1:${receiverUiPort}/?base=http://127.0.0.1:${RECEIVER_UI_PORT}&token=${receiverUiConfig.admin_token}`,
+    receiverUiBase: `http://127.0.0.1:${RECEIVER_UI_PORT}`,
+    receiverUiAdminToken: receiverUiConfig.admin_token,
+    receiverUiReceiveRoot,
+    receiverUiData,
+    receiverUiPid: receiverUiProcess.pid ?? 0,
+    serverData,
+    receiverData,
     baseUrl: `http://127.0.0.1:${SERVER_PORT}`,
     adminToken: serverConfig.admin_token,
     receiverAdminToken: receiverConfig.admin_token,

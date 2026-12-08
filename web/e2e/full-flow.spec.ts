@@ -42,7 +42,7 @@ test.describe.serial('完整用户流程：工作区 → 项目 → 提审 → �
     await creator.goto(`${state.baseUrl}/creator?token=${state.adminToken}`);
     await expect(creator.getByText('还没有选择工作区').first()).toBeVisible();
 
-    await creator.getByRole('button', { name: '工作区', exact: true }).click();
+    await creator.getByTestId('nav-workspace').click();
     await expect(creator.getByText('先选择一个工作区')).toBeVisible();
     await creator.getByRole('button', { name: '选择工作区文件夹' }).click();
 
@@ -52,7 +52,7 @@ test.describe.serial('完整用户流程：工作区 → 项目 → 提审 → �
     await creator.getByRole('button', { name: '选择当前文件夹' }).click();
     await expect(creator.getByText(workspaceName).first()).toBeVisible();
 
-    await creator.getByRole('button', { name: '项目', exact: true }).click();
+    await creator.getByTestId('nav-projects').click();
     await creator.getByPlaceholder('例如：星野').fill(brand);
     await creator.getByPlaceholder('例如：春季新品').fill(projectName);
     await expect(creator.getByText('项目将保存在：')).toBeVisible();
@@ -65,7 +65,7 @@ test.describe.serial('完整用户流程：工作区 → 项目 → 提审 → �
   });
 
   test('2. 手机通过配对码加入，创作者授权', async () => {
-    await creator.getByRole('button', { name: '设备', exact: true }).click();
+    await creator.getByTestId('nav-devices').click();
     pairingCode = (await creator.getByTestId('pairing-code').innerText()).trim();
     expect(pairingCode).toMatch(/^\d{6}$/);
 
@@ -86,7 +86,7 @@ test.describe.serial('完整用户流程：工作区 → 项目 → 提审 → �
   });
 
   test('3. 创作者选择内容并提交 V01', async () => {
-    await creator.getByRole('button', { name: '项目', exact: true }).click();
+    await creator.getByTestId('nav-projects').click();
     await creator.getByTestId('project-card').first().click();
     await creator.getByRole('button', { name: '选择文件或文件夹' }).click();
 
@@ -245,7 +245,7 @@ test.describe.serial('完整用户流程：工作区 → 项目 → 提审 → �
   });
 
   test('7. 开启下载权限后审核端可以下载无法预览的文件', async () => {
-    await creator.getByRole('button', { name: '设备', exact: true }).click();
+    await creator.getByTestId('nav-devices').click();
     await creator.getByRole('button', { name: '开启下载权限' }).click();
     await expect(creator.getByRole('button', { name: '关闭下载权限' })).toBeVisible();
 
@@ -256,13 +256,13 @@ test.describe.serial('完整用户流程：工作区 → 项目 → 提审 → �
   });
 
   test('8. 连接接收电脑并正式交付被批准的版本', async () => {
-    await creator.getByRole('button', { name: '设备', exact: true }).click();
+    await creator.getByTestId('nav-devices').click();
     await creator.getByRole('button', { name: '查找接收电脑' }).click();
     await expect(creator.locator('.list-item', { hasText: '请求连接' }).first()).toBeVisible();
     await creator.getByRole('button', { name: '请求连接' }).first().click();
     await expect(creator.getByText('已连接的接收电脑（1）')).toBeVisible();
 
-    await creator.getByRole('button', { name: '项目', exact: true }).click();
+    await creator.getByTestId('nav-projects').click();
     await creator.getByTestId('project-card').first().click();
     await creator.getByRole('button', { name: '正式交付', exact: true }).click();
 
@@ -301,7 +301,7 @@ test.describe.serial('完整用户流程：工作区 → 项目 → 提审 → �
   });
 
   test('9. 取消授权后审核端立即失去访问', async () => {
-    await creator.getByRole('button', { name: '设备', exact: true }).click();
+    await creator.getByTestId('nav-devices').click();
     await creator.getByRole('button', { name: '取消授权' }).first().click();
 
     await expect(reviewer.getByText('授权已取消')).toBeVisible();

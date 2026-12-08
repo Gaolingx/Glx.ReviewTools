@@ -149,6 +149,14 @@ export function Modal({
   children: React.ReactNode;
   footer?: React.ReactNode;
 }) {
+  React.useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
   return (
     <div className="modal-backdrop" onClick={onClose} role="presentation">
       <div

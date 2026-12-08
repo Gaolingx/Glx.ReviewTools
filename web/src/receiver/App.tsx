@@ -18,11 +18,18 @@ export default function App() {
     desktopServerInfo()
       .then((info) => {
         if (cancelled) return;
-        if (!info) {
-          setError('这个页面需要在接收端程序中打开。');
+        if (info) {
+          setApi(new ApiClient(info.baseUrl, info.token));
           return;
         }
-        setApi(new ApiClient(info.baseUrl, info.token));
+        // 浏览器里直接打开时，可以通过地址参数连接本机接收服务（调试与自动化测试用）。
+        const params = new URLSearchParams(window.location.search);
+        const token = params.get('token');
+        if (token) {
+          setApi(new ApiClient(params.get('base') ?? window.location.origin, token));
+          return;
+        }
+        setError('这个页面需要在接收端程序中打开。');
       })
       .catch((err) => setError(errorMessage(err)));
     return () => {

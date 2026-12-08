@@ -245,7 +245,7 @@ pub fn safe_rel_path(input: &str) -> Option<PathBuf> {
         if part.is_empty() || part == "." {
             continue;
         }
-        if part == ".." || part.contains(':') {
+        if part == ".." || part.contains(':') || part.trim().is_empty() {
             return None;
         }
         out.push(part);
