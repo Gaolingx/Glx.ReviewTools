@@ -1,5 +1,10 @@
 [workspace]
-members = ["crates/server", "crates/receiver-core"]
+members = [
+    "crates/server",
+    "crates/receiver-core",
+    "apps/creator/src-tauri",
+    "apps/receiver/src-tauri",
+]
 resolver = "2"
 
 [workspace.package]

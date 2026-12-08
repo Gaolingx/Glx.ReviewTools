@@ -6,7 +6,13 @@ web/dist/
 !web/dist/.gitkeep
 # 测试产物
 /test-results/
+web/test-results/
 /playwright-report/
+web/playwright-report/
 *.log
 # 本机数据
 /.glx-review/
+# Tauri 生成物
+apps/*/src-tauri/gen/
+# E2E 运行时状态
+web/e2e/.e2e-state.json

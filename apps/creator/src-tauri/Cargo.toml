@@ -1,0 +1,25 @@
+[package]
+name = "glx-review-creator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "局域网提审、审核与交付工具 — 创作者桌面端"
+
+[lib]
+name = "glx_review_creator"
+path = "src/lib.rs"
+
+[[bin]]
+name = "glx-review-creator"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+glx-review-server = { path = "../../../crates/server" }
+serde = { version = "1", features = ["derive"] }
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tokio = { version = "1", features = ["full"] }
