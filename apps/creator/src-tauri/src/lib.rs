@@ -56,7 +56,13 @@ async fn pick_files(app: AppHandle, title: String) -> Result<Vec<String>, String
         .file()
         .set_title(&title)
         .pick_files(move |paths| {
-            let _ = sender.send(paths.unwrap_or_default().into_iter().filter_map(to_path).collect::<Vec<_>>());
+            let _ = sender.send(
+                paths
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(to_path)
+                    .collect::<Vec<_>>(),
+            );
         });
     let paths = receiver.await.map_err(|err| err.to_string())?;
     Ok(paths

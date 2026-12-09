@@ -25,3 +25,6 @@ uuid = { version = "1", features = ["v4", "serde"] }
 if-addrs = "0.16"
 rand = "0.10.4"
 tower-http = { version = "0.7.1", features = ["cors"] }
+
+[dev-dependencies]
+reqwest = { version = "0.13.5", default-features = false, features = ["json"] }

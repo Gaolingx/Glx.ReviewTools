@@ -27,9 +27,9 @@ fn check_admin(state: &AppState, headers: &HeaderMap, query: &TokenQuery) -> Api
 
 pub fn workspace_info(state: &AppState) -> Option<WorkspaceInfo> {
     state.try_with_db(|db| {
-        let project_count: i64 =
-            db.conn
-                .query_row("SELECT COUNT(*) FROM projects", [], |row| row.get(0))?;
+        let project_count: i64 = db
+            .conn
+            .query_row("SELECT COUNT(*) FROM projects", [], |row| row.get(0))?;
         Ok(WorkspaceInfo {
             path: db.root.to_string_lossy().to_string(),
             name: db
@@ -180,7 +180,12 @@ pub async fn fs_list(
     Query(query): Query<FsListQuery>,
 ) -> ApiResult<Json<FsListing>> {
     auth::require_admin(&state, &headers, query.token.as_deref())?;
-    let path = match query.path.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+    let path = match query
+        .path
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+    {
         Some(path) => PathBuf::from(path),
         None => home_dir().unwrap_or_else(|| PathBuf::from(".")),
     };
@@ -317,7 +322,9 @@ pub async fn create_project(
             if on_conflict == "use_existing" {
                 return match existing {
                     Some(project) => Ok(project),
-                    None => db.insert_project(&body.name, &body.brand, &body.project_date, &folder_str),
+                    None => {
+                        db.insert_project(&body.name, &body.brand, &body.project_date, &folder_str)
+                    }
                 };
             }
             return Err(ApiError::ConflictDetail(
@@ -333,7 +340,11 @@ pub async fn create_project(
         })?;
         db.insert_project(&body.name, &body.brand, &body.project_date, &folder_str)
     })?;
-    state.emit("project.updated", serde_json::json!({ "project": project }), None);
+    state.emit(
+        "project.updated",
+        serde_json::json!({ "project": project }),
+        None,
+    );
     Ok(Json(project))
 }
 
@@ -362,7 +373,8 @@ pub async fn adopt_project(
             .unwrap_or_else(|| "项目".into());
         let mut parts = name.splitn(3, '_');
         let first = parts.next().unwrap_or_default().to_string();
-        let (date, brand, project_name) = if util::parse_iso(&format!("{first}T00:00:00Z")).is_some()
+        let (date, brand, project_name) = if util::parse_iso(&format!("{first}T00:00:00Z"))
+            .is_some()
             || first.chars().all(|c| c.is_ascii_digit() || c == '-')
         {
             (
@@ -375,7 +387,11 @@ pub async fn adopt_project(
         };
         db.insert_project(&project_name, &brand, &date, &folder_str)
     })?;
-    state.emit("project.updated", serde_json::json!({ "project": project }), None);
+    state.emit(
+        "project.updated",
+        serde_json::json!({ "project": project }),
+        None,
+    );
     Ok(Json(project))
 }
 
@@ -488,7 +504,8 @@ pub async fn create_version(
                 ApiError::BadRequest(format!("文件路径不安全：{}", file.rel_path))
             })?;
             let dst = snapshot_dir.join(&rel);
-            let (size, sha) = snapshot::copy_to_snapshot(Path::new(&file.source_path), &dst).await?;
+            let (size, sha) =
+                snapshot::copy_to_snapshot(Path::new(&file.source_path), &dst).await?;
             let storage_path = dst.to_string_lossy().to_string();
             copied.push((
                 file.rel_path.clone(),
@@ -548,7 +565,10 @@ pub async fn create_version(
     Ok(Json(detail))
 }
 
-pub fn build_version_detail(db: &crate::db::WorkspaceDb, version_id: &str) -> ApiResult<VersionDetail> {
+pub fn build_version_detail(
+    db: &crate::db::WorkspaceDb,
+    version_id: &str,
+) -> ApiResult<VersionDetail> {
     let version = db.get_version_summary(version_id)?;
     let project = db.get_project(&version.project_id)?;
     let files = db.list_version_files(version_id)?;
@@ -654,7 +674,11 @@ pub async fn update_device(
     Json(body): Json<UpdateDeviceRequest>,
 ) -> ApiResult<Json<Device>> {
     check_admin(&state, &headers, &query)?;
-    let name = body.name.as_deref().map(str::trim).filter(|n| !n.is_empty());
+    let name = body
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty());
     let device = state.with_db(|db| db.update_device(&id, name, body.can_download))?;
     let device = with_online(&state, device);
     state.emit(
@@ -809,12 +833,21 @@ pub async fn connect_receiver(
                     )?;
                     db.set_device_pair_token(&device.id, token)?;
                     if let Some(root) = receive_root.as_deref() {
-                        db.set_device_endpoint(&device.id, body.host.trim(), body.port as i64, Some(root))?;
+                        db.set_device_endpoint(
+                            &device.id,
+                            body.host.trim(),
+                            body.port as i64,
+                            Some(root),
+                        )?;
                     }
                     db.get_device(&device.id)
                 })?;
                 let device = with_online(&state, device);
-                state.emit("device.updated", serde_json::json!({ "device": device }), None);
+                state.emit(
+                    "device.updated",
+                    serde_json::json!({ "device": device }),
+                    None,
+                );
                 return Ok(Json(device));
             }
             Some(other) => {
@@ -914,7 +947,9 @@ pub async fn retry_delivery(
     check_admin(&state, &headers, &query)?;
     let delivery = state.with_db(|db| db.get_delivery(&id))?;
     if delivery.status == "completed" {
-        return Err(ApiError::BadRequest("这次交付已经成功完成，无需重试。".into()));
+        return Err(ApiError::BadRequest(
+            "这次交付已经成功完成，无需重试。".into(),
+        ));
     }
     if state.active_deliveries.lock().unwrap().contains(&id) {
         return Err(ApiError::BadRequest("这次交付正在进行中。".into()));

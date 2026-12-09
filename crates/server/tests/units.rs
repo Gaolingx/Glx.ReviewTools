@@ -94,7 +94,9 @@ fn plan_version_expands_folders_and_keeps_relative_structure() {
     assert!(names.iter().any(|n| n.ends_with("文案.txt")));
     assert!(names.iter().any(|n| n.ends_with("素材/细节图.jpg")));
     assert!(
-        !names.iter().any(|n| n.contains(".glx-review") || n.contains(".DS_Store")),
+        !names
+            .iter()
+            .any(|n| n.contains(".glx-review") || n.contains(".DS_Store")),
         "内部数据与系统文件不应进入版本：{names:?}"
     );
     assert_eq!(plan.file_count, plan.files.len());
@@ -155,7 +157,9 @@ fn plan_version_reports_missing_paths_and_empty_folders() {
 fn version_status_is_derived_from_per_file_decisions() {
     let workspace = temp_dir("status");
     let db = WorkspaceDb::open(&workspace).unwrap();
-    let project = db.insert_project("项目", "品牌", "2026-12-08", "C:/tmp/项目").unwrap();
+    let project = db
+        .insert_project("项目", "品牌", "2026-12-08", "C:/tmp/项目")
+        .unwrap();
 
     let version_id = uuid::Uuid::new_v4().to_string();
     db.conn
@@ -177,10 +181,26 @@ fn version_status_is_derived_from_per_file_decisions() {
     }
 
     let reviewer_one = db
-        .insert_device("手机", "reviewer", "iOS", "authorized", Some("h1"), None, None)
+        .insert_device(
+            "手机",
+            "reviewer",
+            "iOS",
+            "authorized",
+            Some("h1"),
+            None,
+            None,
+        )
         .unwrap();
     let reviewer_two = db
-        .insert_device("平板", "reviewer", "Android", "authorized", Some("h2"), None, None)
+        .insert_device(
+            "平板",
+            "reviewer",
+            "Android",
+            "authorized",
+            Some("h2"),
+            None,
+            None,
+        )
         .unwrap();
 
     assert_eq!(db.compute_version_status(&version_id).unwrap(), "submitted");
@@ -205,4 +225,47 @@ fn version_status_is_derived_from_per_file_decisions() {
     db.upsert_decision(&version_id, &file_a, &reviewer_two.id, "approved")
         .unwrap();
     assert_eq!(db.compute_version_status(&version_id).unwrap(), "approved");
+
+    let receiver = db
+        .insert_device(
+            "接收电脑",
+            "receiver",
+            "Windows",
+            "authorized",
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+    let mut ids = Vec::new();
+    for status in ["preparing", "transferring", "completed", "failed"] {
+        let id = db
+            .insert_delivery(
+                &version_id,
+                &receiver.id,
+                1,
+                &[(file_a.clone(), "a.txt".into(), 1, "sha".into())],
+            )
+            .unwrap();
+        db.set_delivery_status(&id, status, Some("原错误"), Some("原保存位置"))
+            .unwrap();
+        db.set_delivery_progress(&id, 1).unwrap();
+        ids.push(id);
+    }
+    db.interrupt_deliveries().unwrap();
+    for id in &ids[..2] {
+        let delivery = db.get_delivery(id).unwrap();
+        assert_eq!(delivery.status, "failed");
+        assert!(delivery.error.unwrap().contains("继续传输"));
+        assert_eq!(delivery.transferred_bytes, 1);
+    }
+    assert_eq!(db.get_delivery(&ids[2]).unwrap().status, "completed");
+    assert_eq!(
+        db.get_delivery(&ids[2]).unwrap().target_path.as_deref(),
+        Some("原保存位置")
+    );
+    assert_eq!(
+        db.get_delivery(&ids[3]).unwrap().error.as_deref(),
+        Some("原错误")
+    );
 }

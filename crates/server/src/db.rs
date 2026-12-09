@@ -158,7 +158,10 @@ impl WorkspaceDb {
     }
 
     pub fn snapshot_dir(&self, project_id: &str, version_id: &str) -> PathBuf {
-        self.store.join("snapshots").join(project_id).join(version_id)
+        self.store
+            .join("snapshots")
+            .join(project_id)
+            .join(version_id)
     }
 
     pub fn free_bytes(&self) -> u64 {
@@ -538,6 +541,7 @@ impl WorkspaceDb {
         Ok(rows)
     }
 
+    #[expect(clippy::too_many_arguments, reason = "参数对应单条评论的存储字段")]
     pub fn insert_comment(
         &self,
         version_id: &str,
@@ -669,6 +673,7 @@ impl WorkspaceDb {
         }
     }
 
+    #[expect(clippy::too_many_arguments, reason = "参数对应单台设备的存储字段")]
     pub fn insert_device(
         &self,
         name: &str,
@@ -816,6 +821,18 @@ impl WorkspaceDb {
     }
 
     // ---------- 交付 ----------
+
+    pub fn interrupt_deliveries(&self) -> ApiResult<()> {
+        self.conn.execute(
+            "UPDATE deliveries SET status = 'failed', error = ?1, finished_at = ?2
+             WHERE status IN ('preparing', 'transferring')",
+            params![
+                "服务停止导致传输中断。请点击“继续传输”从断点恢复。",
+                util::now_iso()
+            ],
+        )?;
+        Ok(())
+    }
 
     pub fn insert_delivery(
         &self,

@@ -19,11 +19,15 @@ pub async fn handle(State(state): State<Arc<AppState>>, uri: Uri) -> Response {
     }
 
     let (app, rest) = if path == "review" || path.starts_with("review/") {
-        ("review", path.trim_start_matches("review").trim_start_matches('/'))
+        (
+            "review",
+            path.trim_start_matches("review").trim_start_matches('/'),
+        )
     } else if path == "creator" || path.starts_with("creator/") {
-        ("creator", path.trim_start_matches("creator").trim_start_matches('/'))
-    } else if path == "favicon.ico" {
-        return not_found();
+        (
+            "creator",
+            path.trim_start_matches("creator").trim_start_matches('/'),
+        )
     } else {
         return not_found();
     };
@@ -61,8 +65,13 @@ fn resolve(state: &AppState, path: &str) -> Option<(Vec<u8>, String)> {
 }
 
 fn mime_for(path: &str) -> String {
-    let guess = mime_guess::from_path(path).first_raw().unwrap_or("application/octet-stream");
-    if guess.starts_with("text/") || guess == "application/javascript" || guess == "application/json" {
+    let guess = mime_guess::from_path(path)
+        .first_raw()
+        .unwrap_or("application/octet-stream");
+    if guess.starts_with("text/")
+        || guess == "application/javascript"
+        || guess == "application/json"
+    {
         format!("{guess}; charset=utf-8")
     } else {
         guess.to_string()
@@ -73,13 +82,11 @@ fn asset_response(bytes: Vec<u8>, mime: &str) -> Response {
     let mut response = Response::new(axum::body::Body::from(bytes));
     response.headers_mut().insert(
         header::CONTENT_TYPE,
-        HeaderValue::from_str(mime)
-            .unwrap_or(HeaderValue::from_static("application/octet-stream")),
+        HeaderValue::from_str(mime).unwrap_or(HeaderValue::from_static("application/octet-stream")),
     );
-    response.headers_mut().insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("no-cache"),
-    );
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     response
 }
 

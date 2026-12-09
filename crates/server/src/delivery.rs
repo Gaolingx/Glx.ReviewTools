@@ -52,7 +52,8 @@ pub async fn run_delivery(state: Arc<AppState>, delivery_id: String) {
         active.remove(&delivery_id);
     }
     if let Err(message) = result {
-        let _ = state.with_db(|db| db.set_delivery_status(&delivery_id, "failed", Some(&message), None));
+        let _ = state
+            .with_db(|db| db.set_delivery_status(&delivery_id, "failed", Some(&message), None));
         emit_delivery(&state, &delivery_id);
     }
 }
@@ -163,17 +164,13 @@ async fn run_delivery_inner(state: &Arc<AppState>, delivery_id: &str) -> Result<
                         format!("传输 {rel_path} 时连接中断：{e}。可以点击“继续传输”从断点恢复。")
                     })?;
                 if !response.status().is_success() {
-                    return Err(receiver_error(
-                        response,
-                        &format!("传输 {rel_path} 失败"),
-                    )
-                    .await);
+                    return Err(receiver_error(response, &format!("传输 {rel_path} 失败")).await);
                 }
                 offset = end;
                 set_file_progress(state, delivery_id, &file_id, offset as i64, "transferring");
                 let transferred_total = recompute_total(state, delivery_id)?;
-                let _ = state
-                    .with_db(|db| db.set_delivery_progress(delivery_id, transferred_total));
+                let _ =
+                    state.with_db(|db| db.set_delivery_progress(delivery_id, transferred_total));
                 emit_delivery(state, delivery_id);
             }
         }
@@ -181,7 +178,10 @@ async fn run_delivery_inner(state: &Arc<AppState>, delivery_id: &str) -> Result<
     }
 
     let response = client
-        .post(format!("{}/v1/deliveries/{delivery_id}/commit", target.base_url))
+        .post(format!(
+            "{}/v1/deliveries/{delivery_id}/commit",
+            target.base_url
+        ))
         .bearer_auth(&target.token)
         .send()
         .await
@@ -296,7 +296,10 @@ async fn receiver_error(response: reqwest::Response, fallback: &str) -> String {
 }
 
 /// 接收端在线探测，用于界面显示在线状态与可用空间。
-pub async fn ping_receiver(state: &AppState, device_id: &str) -> Result<serde_json::Value, ApiError> {
+pub async fn ping_receiver(
+    state: &AppState,
+    device_id: &str,
+) -> Result<serde_json::Value, ApiError> {
     let target = target_for(state, device_id).map_err(ApiError::BadRequest)?;
     let response = state
         .http
@@ -307,7 +310,9 @@ pub async fn ping_receiver(state: &AppState, device_id: &str) -> Result<serde_js
         .await
         .map_err(|e| ApiError::BadRequest(format!("接收电脑无响应：{e}")))?;
     if !response.status().is_success() {
-        return Err(ApiError::BadRequest(receiver_error(response, "接收电脑拒绝了请求").await));
+        return Err(ApiError::BadRequest(
+            receiver_error(response, "接收电脑拒绝了请求").await,
+        ));
     }
     let body: serde_json::Value = response
         .json()
@@ -316,7 +321,12 @@ pub async fn ping_receiver(state: &AppState, device_id: &str) -> Result<serde_js
     let _ = state.with_db(|db| {
         db.touch_device(device_id)?;
         if let Some(root) = body.get("receive_root").and_then(|v| v.as_str()) {
-            let port = target.base_url.rsplit(':').next().unwrap_or("8788").to_string();
+            let port = target
+                .base_url
+                .rsplit(':')
+                .next()
+                .unwrap_or("8788")
+                .to_string();
             let host = target
                 .base_url
                 .trim_start_matches("http://")

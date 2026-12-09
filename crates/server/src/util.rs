@@ -147,7 +147,9 @@ pub fn classify(path: &Path) -> (String, FileKind) {
         .unwrap_or("")
         .to_ascii_lowercase();
     let kind = match ext.as_str() {
-        "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "svg" | "avif" | "heic" => FileKind::Image,
+        "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "svg" | "avif" | "heic" => {
+            FileKind::Image
+        }
         "mp4" | "mov" | "webm" | "mkv" | "avi" | "m4v" => FileKind::Video,
         "mp3" | "wav" | "m4a" | "aac" | "flac" | "ogg" | "opus" => FileKind::Audio,
         "pdf" => FileKind::Pdf,

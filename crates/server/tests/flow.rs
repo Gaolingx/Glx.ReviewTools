@@ -6,11 +6,7 @@ use std::path::PathBuf;
 use serde_json::{json, Value};
 
 /// 接收端会占用固定的局域网发现端口，因此这些测试需要串行执行。
-static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-fn serial_lock() -> std::sync::MutexGuard<'static, ()> {
-    SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("glx-review-test-{tag}-{}", uuid::Uuid::new_v4()));
@@ -85,7 +81,7 @@ async fn setup() -> Ctx {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn full_review_and_delivery_flow() {
-    let _guard = serial_lock();
+    let _guard = SERIAL.lock().await;
     let ctx = setup().await;
     let admin = ctx.admin_token.clone();
 
@@ -142,7 +138,11 @@ async fn full_review_and_delivery_flow() {
     // 3. 准备待审文件
     let source = temp_dir("source");
     std::fs::write(source.join("文案.txt"), "这是一段待审核的文案。".as_bytes()).unwrap();
-    std::fs::write(source.join("海报.png"), b"\x89PNG\r\n\x1a\nfake-image-bytes").unwrap();
+    std::fs::write(
+        source.join("海报.png"),
+        b"\x89PNG\r\n\x1a\nfake-image-bytes",
+    )
+    .unwrap();
     let video_path = source.join("宣传片.mp4");
     let video_bytes: Vec<u8> = (0..(300 * 1024)).map(|i| (i % 251) as u8).collect();
     std::fs::write(&video_path, &video_bytes).unwrap();
@@ -160,7 +160,10 @@ async fn full_review_and_delivery_flow() {
     )
     .await;
     assert_eq!(status, 200);
-    let code = server_status["pairing"]["code"].as_str().unwrap().to_string();
+    let code = server_status["pairing"]["code"]
+        .as_str()
+        .unwrap()
+        .to_string();
 
     let (status, join) = call(
         &ctx,
@@ -239,17 +242,11 @@ async fn full_review_and_delivery_flow() {
     assert_eq!(version["version"]["label"], json!("V01"));
     let version_id = version["version"]["id"].as_str().unwrap().to_string();
     let files = version["files"].as_array().unwrap().clone();
-    let video_file_id = files
-        .iter()
-        .find(|f| f["kind"] == json!("video"))
-        .unwrap()["id"]
+    let video_file_id = files.iter().find(|f| f["kind"] == json!("video")).unwrap()["id"]
         .as_str()
         .unwrap()
         .to_string();
-    let text_file_id = files
-        .iter()
-        .find(|f| f["kind"] == json!("text"))
-        .unwrap()["id"]
+    let text_file_id = files.iter().find(|f| f["kind"] == json!("text")).unwrap()["id"]
         .as_str()
         .unwrap()
         .to_string();
@@ -270,7 +267,10 @@ async fn full_review_and_delivery_flow() {
         .unwrap();
     assert_eq!(response.status(), 200);
     let text = response.text().await.unwrap();
-    assert_eq!(text, "这是一段待审核的文案。", "版本内容不应受工作区修改影响");
+    assert_eq!(
+        text, "这是一段待审核的文案。",
+        "版本内容不应受工作区修改影响"
+    );
 
     let response = ctx
         .client
@@ -286,7 +286,7 @@ async fn full_review_and_delivery_flow() {
     assert_eq!(response.status(), 206);
     let partial = response.bytes().await.unwrap();
     assert_eq!(partial.len(), 100);
-    assert_eq!(partial[0], (100 % 251) as u8);
+    assert_eq!(partial[0], 100);
 
     // 未携带凭证不能取到文件
     let response = ctx
@@ -363,7 +363,11 @@ async fn full_review_and_delivery_flow() {
     .await;
     assert_eq!(status, 200);
     assert_eq!(old["comments"].as_array().unwrap().len(), 1, "旧评论应保留");
-    assert_eq!(old["siblings"].as_array().unwrap().len(), 2, "历史版本应保留");
+    assert_eq!(
+        old["siblings"].as_array().unwrap().len(),
+        2,
+        "历史版本应保留"
+    );
 
     // 11. 审核通过（针对具体版本的具体文件）
     let (status, approved) = call(
@@ -469,7 +473,10 @@ async fn full_review_and_delivery_flow() {
     let target = final_delivery["target_path"].as_str().unwrap().to_string();
     let delivered_file = PathBuf::from(&target).join("文案.txt");
     let content = std::fs::read_to_string(&delivered_file).unwrap();
-    assert_eq!(content, "修改后的第二版文案", "交付内容必须与被批准的版本一致");
+    assert_eq!(
+        content, "修改后的第二版文案",
+        "交付内容必须与被批准的版本一致"
+    );
     assert!(PathBuf::from(&target).join("交付清单.json").is_file());
 
     // 14. 接收端记录同样保留
@@ -510,7 +517,7 @@ async fn full_review_and_delivery_flow() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn restart_keeps_all_records() {
-    let _guard = serial_lock();
+    let _guard = SERIAL.lock().await;
     let data_dir = temp_dir("persist-server-data");
     let workspace = temp_dir("persist-workspace");
 
@@ -643,7 +650,7 @@ async fn restart_keeps_all_records() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn unapproved_version_cannot_be_delivered_and_pairing_can_be_denied() {
-    let _guard = serial_lock();
+    let _guard = SERIAL.lock().await;
     let ctx = setup().await;
     let admin = ctx.admin_token.clone();
 
@@ -668,8 +675,18 @@ async fn unapproved_version_cannot_be_delivered_and_pairing_can_be_denied() {
     .await;
     let project_id = project["id"].as_str().unwrap().to_string();
 
-    let (_, server_status) = call(&ctx, reqwest::Method::GET, "/api/admin/status", Some(&admin), None).await;
-    let code = server_status["pairing"]["code"].as_str().unwrap().to_string();
+    let (_, server_status) = call(
+        &ctx,
+        reqwest::Method::GET,
+        "/api/admin/status",
+        Some(&admin),
+        None,
+    )
+    .await;
+    let code = server_status["pairing"]["code"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let (_, join) = call(
         &ctx,
         reqwest::Method::POST,
@@ -706,7 +723,14 @@ async fn unapproved_version_cannot_be_delivered_and_pairing_can_be_denied() {
     assert_eq!(version["version"]["status"], json!("submitted"));
 
     // 接收端拒绝配对：创作者侧得到明确提示
-    let (_, found) = call(&ctx, reqwest::Method::GET, "/api/devices/discover", Some(&admin), None).await;
+    let (_, found) = call(
+        &ctx,
+        reqwest::Method::GET,
+        "/api/devices/discover",
+        Some(&admin),
+        None,
+    )
+    .await;
     let host = found[0]["host"].as_str().unwrap().to_string();
     let port = found[0]["port"].as_u64().unwrap();
 
@@ -748,7 +772,10 @@ async fn unapproved_version_cannot_be_delivered_and_pairing_can_be_denied() {
     .await;
     assert!(deny_task.await.unwrap());
     assert_eq!(status, 400, "被拒绝的配对应当失败：{denied}");
-    assert!(denied["error"]["message"].as_str().unwrap().contains("拒绝"));
+    assert!(denied["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("拒绝"));
 
     // 正常配对后，未审核通过的版本仍然不能交付
     let receiver_admin = ctx.receiver_token.clone();
@@ -817,7 +844,7 @@ async fn unapproved_version_cannot_be_delivered_and_pairing_can_be_denied() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn receiver_supports_resume_and_rejects_wrong_offsets() {
-    let _guard = serial_lock();
+    let _guard = SERIAL.lock().await;
     let ctx = setup().await;
     let base = ctx.receiver.base_url();
     let client = ctx.client.clone();
@@ -887,7 +914,10 @@ async fn receiver_supports_resume_and_rejects_wrong_offsets() {
     let response = client
         .put(format!("{base}/v1/deliveries/resume-test/files/file-1"))
         .bearer_auth(&token)
-        .header("Content-Range", format!("bytes 0-{}/{}", half - 1, content.len()))
+        .header(
+            "Content-Range",
+            format!("bytes 0-{}/{}", half - 1, content.len()),
+        )
         .body(content[..half].to_vec())
         .send()
         .await
@@ -949,7 +979,12 @@ async fn receiver_supports_resume_and_rejects_wrong_offsets() {
     assert!(response.status().is_success(), "提交应当成功");
     let body: Value = response.json().await.unwrap();
     let target = body["target_path"].as_str().unwrap().to_string();
-    let delivered = std::fs::read(std::path::Path::new(&target).join("目录").join("大文件.bin")).unwrap();
+    let delivered = std::fs::read(
+        std::path::Path::new(&target)
+            .join("目录")
+            .join("大文件.bin"),
+    )
+    .unwrap();
     assert_eq!(delivered, content, "续传后的文件必须与原始内容一致");
 
     ctx.server.shutdown().await;

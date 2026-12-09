@@ -1,7 +1,6 @@
 import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { readState, statePath } from './global-setup';
 
 export default async function globalTeardown(): Promise<void> {
@@ -53,8 +52,4 @@ export default async function globalTeardown(): Promise<void> {
     }
   }
   fs.rmSync(statePath, { force: true });
-  const reportDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'test-results');
-  if (fs.existsSync(reportDir)) {
-    fs.rmSync(reportDir, { recursive: true, force: true });
-  }
 }

@@ -147,15 +147,14 @@ pub async fn version_detail(
     AxumPath(id): AxumPath<String>,
 ) -> ApiResult<Json<VersionDetail>> {
     let device = auth::require_authorized_device(&state, &headers, query.token.as_deref())?;
-    state.with_db(|db| {
-        if !db.is_assigned(&id, &device.id)? {
-            return Err(ApiError::Forbidden(
-                "这个版本没有分配给这台设备。".into(),
-            ));
-        }
-        build_version_detail(db, &id)
-    })
-    .map(Json)
+    state
+        .with_db(|db| {
+            if !db.is_assigned(&id, &device.id)? {
+                return Err(ApiError::Forbidden("这个版本没有分配给这台设备。".into()));
+            }
+            build_version_detail(db, &id)
+        })
+        .map(Json)
 }
 
 pub async fn add_comment(
@@ -219,7 +218,9 @@ pub async fn set_file_decision(
         Ok(file.version_id)
     })?;
     emit_version_changed(&state, &version_id)?;
-    Ok(Json(state.with_db(|db| build_version_detail(db, &version_id))?))
+    Ok(Json(
+        state.with_db(|db| build_version_detail(db, &version_id))?,
+    ))
 }
 
 pub async fn set_version_decision(
@@ -242,7 +243,9 @@ pub async fn set_version_decision(
         Ok(())
     })?;
     emit_version_changed(&state, &version_id)?;
-    Ok(Json(state.with_db(|db| build_version_detail(db, &version_id))?))
+    Ok(Json(
+        state.with_db(|db| build_version_detail(db, &version_id))?,
+    ))
 }
 
 fn emit_version_changed(state: &AppState, version_id: &str) -> ApiResult<()> {

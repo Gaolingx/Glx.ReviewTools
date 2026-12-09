@@ -70,7 +70,10 @@ pub async fn start(options: ServeOptions) -> Result<RunningServer, String> {
         }
     }
     let listener = listener.ok_or_else(|| {
-        format!("无法监听端口 {preferred} 到 {}，请关闭占用这些端口的程序后重试。", preferred + 19)
+        format!(
+            "无法监听端口 {preferred} 到 {}，请关闭占用这些端口的程序后重试。",
+            preferred + 19
+        )
     })?;
 
     let web_root = options.web_root.or_else(web::default_web_root);
@@ -81,10 +84,17 @@ pub async fn start(options: ServeOptions) -> Result<RunningServer, String> {
         cfg.save(&data_dir);
     }
 
-    if let Some(workspace) = options.workspace.or_else(|| config.workspace.as_ref().map(PathBuf::from)) {
+    if let Some(workspace) = options
+        .workspace
+        .or_else(|| config.workspace.as_ref().map(PathBuf::from))
+    {
         if workspace.is_dir() {
             if let Err(err) = state.open_workspace(&workspace) {
                 tracing::warn!("无法打开上次的工作区 {}：{err}", workspace.display());
+            } else {
+                state
+                    .with_db(|db| db.interrupt_deliveries())
+                    .map_err(|err| format!("无法恢复中断的交付记录：{err}"))?;
             }
         }
     }

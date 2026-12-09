@@ -6,10 +6,11 @@ pub mod state;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use axum::extract::DefaultBodyLimit;
 use axum::routing::{get, post, put};
 use axum::Router;
-use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use tokio::net::UdpSocket;
+use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 
 pub use state::{ReceiverConfig, ReceiverState};
 
@@ -27,6 +28,7 @@ impl RunningReceiver {
 
     pub async fn shutdown(self) {
         self.handle.abort();
+        let _ = self.handle.await;
     }
 }
 
@@ -94,8 +96,8 @@ pub async fn start(options: ReceiverOptions) -> Result<RunningReceiver, String> 
             Err(_) => continue,
         }
     }
-    let listener =
-        listener.ok_or_else(|| format!("无法监听端口 {preferred}，请关闭占用该端口的程序后重试。"))?;
+    let listener = listener
+        .ok_or_else(|| format!("无法监听端口 {preferred}，请关闭占用该端口的程序后重试。"))?;
     state.config.lock().unwrap().http_port = port;
     state.persist_config();
 
@@ -131,20 +133,21 @@ pub fn build_router(state: Arc<ReceiverState>) -> Router {
         .route("/v1/ping", post(api::ping))
         .route("/v1/deliveries", post(api::begin_delivery))
         .route("/v1/deliveries/{id}", get(api::delivery_status))
-        .route(
-            "/v1/deliveries/{id}/files/{file_id}",
-            put(api::upload_file),
-        )
+        .route("/v1/deliveries/{id}/files/{file_id}", put(api::upload_file))
         .route("/v1/deliveries/{id}/commit", post(api::commit_delivery))
         .route("/local/status", get(api::local_status))
         .route("/local/events", get(api::local_events))
-        .route("/local/pair-requests/{id}/approve", post(api::local_approve))
+        .route(
+            "/local/pair-requests/{id}/approve",
+            post(api::local_approve),
+        )
         .route("/local/pair-requests/{id}/deny", post(api::local_deny))
         .route(
             "/local/creators/{server_id}/revoke",
             post(api::local_revoke_creator),
         )
         .route("/local/config", post(api::local_update_config))
+        .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
         .layer(
             CorsLayer::new()
                 .allow_origin(AllowOrigin::predicate(|origin, _| {
@@ -181,8 +184,6 @@ async fn run_discovery_responder(state: Arc<ReceiverState>, port: u16) -> std::i
             "http_port": port,
             "app_version": state::APP_VERSION,
         });
-        let _ = socket
-            .send_to(reply.to_string().as_bytes(), addr)
-            .await;
+        let _ = socket.send_to(reply.to_string().as_bytes(), addr).await;
     }
 }

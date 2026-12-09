@@ -60,8 +60,9 @@ fn bearer(headers: &HeaderMap) -> Option<String> {
 }
 
 fn require_creator(state: &ReceiverState, headers: &HeaderMap) -> Result<PairedCreator> {
-    let token = bearer(headers)
-        .ok_or_else(|| ReceiverError::new(StatusCode::UNAUTHORIZED, "unauthorized", "缺少配对凭证。"))?;
+    let token = bearer(headers).ok_or_else(|| {
+        ReceiverError::new(StatusCode::UNAUTHORIZED, "unauthorized", "缺少配对凭证。")
+    })?;
     let hash = sha256_hex(token.as_bytes());
     state
         .creators
@@ -80,8 +81,9 @@ fn require_creator(state: &ReceiverState, headers: &HeaderMap) -> Result<PairedC
 }
 
 fn require_local(state: &ReceiverState, headers: &HeaderMap) -> Result<()> {
-    let token = bearer(headers)
-        .ok_or_else(|| ReceiverError::new(StatusCode::UNAUTHORIZED, "unauthorized", "缺少本机凭证。"))?;
+    let token = bearer(headers).ok_or_else(|| {
+        ReceiverError::new(StatusCode::UNAUTHORIZED, "unauthorized", "缺少本机凭证。")
+    })?;
     if token == state.config.lock().unwrap().admin_token {
         Ok(())
     } else {
@@ -210,7 +212,7 @@ fn target_dir_for(state: &ReceiverState, body: &BeginDelivery) -> PathBuf {
             .lock()
             .unwrap()
             .values()
-            .any(|d| PathBuf::from(&d.target_dir) == *candidate)
+            .any(|d| std::path::Path::new(&d.target_dir) == candidate)
     };
     if !taken(&base) && !base.exists() {
         return base;
@@ -233,14 +235,23 @@ pub async fn begin_delivery(
     if body.files.is_empty() {
         return Err(ReceiverError::bad("交付清单里没有文件。"));
     }
-    if state.deliveries.lock().unwrap().contains_key(&body.delivery_id) {
+    if state
+        .deliveries
+        .lock()
+        .unwrap()
+        .contains_key(&body.delivery_id)
+    {
         let deliveries = state.deliveries.lock().unwrap();
         let delivery = deliveries.get(&body.delivery_id).unwrap();
         return Ok(Json(delivery_view(delivery)));
     }
 
     let free = state.free_bytes();
-    if body.total_bytes + 32 * 1024 * 1024 > free {
+    if body
+        .total_bytes
+        .checked_add(32 * 1024 * 1024)
+        .is_none_or(|required| required > free)
+    {
         return Err(ReceiverError::new(
             StatusCode::INSUFFICIENT_STORAGE,
             "insufficient_storage",
@@ -314,11 +325,13 @@ fn parse_content_range(value: &str) -> Option<(u64, u64, u64)> {
     let spec = value.trim().strip_prefix("bytes ")?;
     let (range, total) = spec.split_once('/')?;
     let (start, end) = range.split_once('-')?;
-    Some((
-        start.trim().parse().ok()?,
-        end.trim().parse().ok()?,
-        total.trim().parse().ok()?,
-    ))
+    let start: u64 = start.trim().parse().ok()?;
+    let end: u64 = end.trim().parse().ok()?;
+    let total: u64 = total.trim().parse().ok()?;
+    if end < start || end >= total {
+        return None;
+    }
+    Some((start, end, total))
 }
 
 pub async fn upload_file(
@@ -367,7 +380,9 @@ pub async fn upload_file(
         ));
     }
     if end + 1 - start != body.len() as u64 {
-        return Err(ReceiverError::bad("本次上传的数据长度与 Content-Range 不一致。"));
+        return Err(ReceiverError::bad(
+            "本次上传的数据长度与 Content-Range 不一致。",
+        ));
     }
     if received + body.len() as u64 > size {
         return Err(ReceiverError::bad("上传的数据超出了文件大小。"));
@@ -389,6 +404,7 @@ pub async fn upload_file(
     let mut file = tokio::fs::OpenOptions::new()
         .create(true)
         .write(true)
+        .truncate(false)
         .open(&path)
         .await
         .map_err(|e| {
@@ -401,17 +417,27 @@ pub async fn upload_file(
     use tokio::io::{AsyncSeekExt, AsyncWriteExt};
     file.seek(std::io::SeekFrom::Start(start))
         .await
-        .map_err(|e| ReceiverError::new(StatusCode::INTERNAL_SERVER_ERROR, "storage_error", e.to_string()))?;
-    file.write_all(&body)
-        .await
         .map_err(|e| {
             ReceiverError::new(
-                StatusCode::INSUFFICIENT_STORAGE,
+                StatusCode::INTERNAL_SERVER_ERROR,
                 "storage_error",
-                format!("写入文件失败（可能是磁盘空间不足）：{e}"),
+                e.to_string(),
             )
         })?;
-    file.flush().await.ok();
+    file.write_all(&body).await.map_err(|e| {
+        ReceiverError::new(
+            StatusCode::INSUFFICIENT_STORAGE,
+            "storage_error",
+            format!("写入文件失败（可能是磁盘空间不足）：{e}"),
+        )
+    })?;
+    file.flush().await.map_err(|e| {
+        ReceiverError::new(
+            StatusCode::INSUFFICIENT_STORAGE,
+            "storage_error",
+            format!("写入文件失败（可能是磁盘空间不足）：{e}"),
+        )
+    })?;
     drop(file);
 
     let new_received = received + body.len() as u64;
@@ -444,6 +470,7 @@ pub async fn upload_file(
     if status == "failed" {
         file_state.received = 0;
         file_state.status = "failed".into();
+        delivery.received_bytes = delivery.files.iter().map(|f| f.received).sum();
         delivery.status = "failed".into();
         delivery.error = error.clone();
         drop(deliveries);
@@ -457,6 +484,10 @@ pub async fn upload_file(
     file_state.received = new_received;
     file_state.status = status;
     delivery.received_bytes = delivery.files.iter().map(|f| f.received).sum();
+    if delivery.files.iter().all(|f| f.status != "failed") {
+        delivery.status = "receiving".into();
+        delivery.error = None;
+    }
     let view = delivery_view(delivery);
     drop(deliveries);
     state.persist_deliveries();
@@ -510,8 +541,8 @@ pub async fn commit_delivery(
     }
 
     for file in &files {
-        let rel = safe_rel_path(&file.rel_path)
-            .ok_or_else(|| ReceiverError::bad("文件路径不安全。"))?;
+        let rel =
+            safe_rel_path(&file.rel_path).ok_or_else(|| ReceiverError::bad("文件路径不安全。"))?;
         let path = target_dir.join(rel);
         let (size, sha) = file_sha256(&path).await.map_err(|e| {
             ReceiverError::new(
@@ -524,7 +555,10 @@ pub async fn commit_delivery(
             return Err(ReceiverError::new(
                 StatusCode::CONFLICT,
                 "checksum_mismatch",
-                format!("文件 {} 与审核通过的版本不一致，交付未完成。", file.rel_path),
+                format!(
+                    "文件 {} 与审核通过的版本不一致，交付未完成。",
+                    file.rel_path
+                ),
             ));
         }
     }
@@ -613,7 +647,10 @@ pub async fn local_approve(
         });
     }
     state.persist_creators();
-    state.emit("pair.resolved", json!({ "request_id": id, "status": "approved" }));
+    state.emit(
+        "pair.resolved",
+        json!({ "request_id": id, "status": "approved" }),
+    );
     Ok(Json(json!({ "status": "approved" })))
 }
 
@@ -629,7 +666,10 @@ pub async fn local_deny(
         .ok_or_else(|| ReceiverError::not_found("这个配对请求已经失效。"))?;
     request.status = "denied".into();
     drop(requests);
-    state.emit("pair.resolved", json!({ "request_id": id, "status": "denied" }));
+    state.emit(
+        "pair.resolved",
+        json!({ "request_id": id, "status": "denied" }),
+    );
     Ok(Json(json!({ "status": "denied" })))
 }
 
@@ -639,7 +679,11 @@ pub async fn local_revoke_creator(
     Path(server_id): Path<String>,
 ) -> Result<Json<serde_json::Value>> {
     require_local(&state, &headers)?;
-    state.creators.lock().unwrap().retain(|c| c.server_id != server_id);
+    state
+        .creators
+        .lock()
+        .unwrap()
+        .retain(|c| c.server_id != server_id);
     state.persist_creators();
     state.emit("creator.revoked", json!({ "server_id": server_id }));
     Ok(Json(json!({ "ok": true })))
@@ -657,15 +701,24 @@ pub async fn local_update_config(
     Json(body): Json<UpdateConfigBody>,
 ) -> Result<Json<serde_json::Value>> {
     require_local(&state, &headers)?;
-    if let Some(root) = body.receive_root.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+    if let Some(root) = body
+        .receive_root
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+    {
         let path = PathBuf::from(root);
-        std::fs::create_dir_all(&path).map_err(|e| {
-            ReceiverError::bad(format!("无法使用这个文件夹保存交付文件：{e}"))
-        })?;
+        std::fs::create_dir_all(&path)
+            .map_err(|e| ReceiverError::bad(format!("无法使用这个文件夹保存交付文件：{e}")))?;
         let mut config = state.config.lock().unwrap();
         config.receive_root = path.to_string_lossy().to_string();
     }
-    if let Some(name) = body.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+    if let Some(name) = body
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+    {
         state.config.lock().unwrap().name = name.to_string();
     }
     state.persist_config();
@@ -676,19 +729,28 @@ pub async fn local_update_config(
 pub async fn local_events(
     State(state): State<Arc<ReceiverState>>,
     headers: HeaderMap,
-) -> Result<axum::response::sse::Sse<impl futures_core::Stream<Item = std::result::Result<axum::response::sse::Event, std::convert::Infallible>>>> {
+) -> Result<
+    axum::response::sse::Sse<
+        impl futures_core::Stream<
+            Item = std::result::Result<axum::response::sse::Event, std::convert::Infallible>,
+        >,
+    >,
+> {
     require_local(&state, &headers)?;
     use tokio_stream::wrappers::BroadcastStream;
     use tokio_stream::StreamExt;
     let receiver = state.events.subscribe();
     let stream = BroadcastStream::new(receiver).filter_map(|message| {
         let event = message.ok()?;
-        serde_json::to_string(&event)
-            .ok()
-            .map(|data| Ok(axum::response::sse::Event::default().event("update").data(data)))
+        serde_json::to_string(&event).ok().map(|data| {
+            Ok(axum::response::sse::Event::default()
+                .event("update")
+                .data(data))
+        })
     });
-    Ok(axum::response::sse::Sse::new(stream)
-        .keep_alive(axum::response::sse::KeepAlive::new().interval(std::time::Duration::from_secs(15))))
+    Ok(axum::response::sse::Sse::new(stream).keep_alive(
+        axum::response::sse::KeepAlive::new().interval(std::time::Duration::from_secs(15)),
+    ))
 }
 
 pub fn human_bytes(bytes: u64) -> String {

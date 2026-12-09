@@ -12,7 +12,9 @@ use crate::util;
 /// 把用户选择的文件/文件夹展开成确定的文件清单（提交前即可展示）。
 pub fn plan_version(items: &[VersionItemInput], free_bytes: u64) -> ApiResult<VersionPlan> {
     if items.is_empty() {
-        return Err(ApiError::BadRequest("请先选择要提交审核的文件或文件夹。".into()));
+        return Err(ApiError::BadRequest(
+            "请先选择要提交审核的文件或文件夹。".into(),
+        ));
     }
     let mut files: Vec<PlannedFile> = Vec::new();
     let mut used: HashSet<String> = HashSet::new();
@@ -137,12 +139,12 @@ pub async fn copy_to_snapshot(src: &Path, dst: &Path) -> ApiResult<(u64, String)
     if let Some(parent) = dst.parent() {
         tokio::fs::create_dir_all(parent).await?;
     }
-    let mut reader = tokio::fs::File::open(src).await.map_err(|e| {
-        ApiError::BadRequest(format!("无法读取文件 {}：{e}", src.display()))
-    })?;
-    let mut writer = tokio::fs::File::create(dst).await.map_err(|e| {
-        ApiError::Internal(format!("无法写入版本快照 {}：{e}", dst.display()))
-    })?;
+    let mut reader = tokio::fs::File::open(src)
+        .await
+        .map_err(|e| ApiError::BadRequest(format!("无法读取文件 {}：{e}", src.display())))?;
+    let mut writer = tokio::fs::File::create(dst)
+        .await
+        .map_err(|e| ApiError::Internal(format!("无法写入版本快照 {}：{e}", dst.display())))?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; 1024 * 1024];
     let mut total: u64 = 0;

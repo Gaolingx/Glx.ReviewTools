@@ -16,18 +16,14 @@ mod events;
 mod files;
 mod review;
 
-async fn admin_guard(
-    State(state): State<Arc<AppState>>,
-    request: Request,
-    next: Next,
-) -> Response {
+async fn admin_guard(State(state): State<Arc<AppState>>, request: Request, next: Next) -> Response {
     let token = auth::extract_token(request.headers(), query_token(request.uri()).as_deref());
     match token {
         Some(token) if token == state.admin_token => next.run(request).await,
-        _ => ApiError::Unauthorized(
-            "需要创作者凭证才能访问。请从创作者程序中打开这个页面。".into(),
-        )
-        .into_response(),
+        _ => {
+            ApiError::Unauthorized("需要创作者凭证才能访问。请从创作者程序中打开这个页面。".into())
+                .into_response()
+        }
     }
 }
 
@@ -72,7 +68,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/admin/workspace", post(admin::set_workspace))
         .route("/api/fs/roots", get(admin::fs_roots))
         .route("/api/fs/list", get(admin::fs_list))
-        .route("/api/projects", get(admin::list_projects).post(admin::create_project))
+        .route(
+            "/api/projects",
+            get(admin::list_projects).post(admin::create_project),
+        )
         .route("/api/projects/preview", post(admin::preview_project))
         .route("/api/projects/adopt", post(admin::adopt_project))
         .route("/api/projects/{id}", get(admin::get_project))
@@ -89,7 +88,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/devices", get(admin::list_devices))
         .route("/api/devices/pairing-code", post(admin::reset_pairing_code))
         .route("/api/devices/discover", get(admin::discover_receivers))
-        .route("/api/devices/receivers/connect", post(admin::connect_receiver))
+        .route(
+            "/api/devices/receivers/connect",
+            post(admin::connect_receiver),
+        )
         .route("/api/devices/{id}", patch(admin::update_device))
         .route("/api/devices/{id}/authorize", post(admin::authorize_device))
         .route("/api/devices/{id}/revoke", post(admin::revoke_device))

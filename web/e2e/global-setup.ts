@@ -43,12 +43,16 @@ export function readState(): E2EState {
   return JSON.parse(fs.readFileSync(statePath, 'utf-8')) as E2EState;
 }
 
-export async function waitForHealth(url: string, timeoutMs = 30_000): Promise<void> {
+export async function waitForHealth(
+  url: string,
+  timeoutMs = 30_000,
+  expectedStatus = 200,
+): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
-      const response = await fetch(url);
-      if (response.ok) return;
+      const response = await fetch(url, { signal: AbortSignal.timeout(1000) });
+      if (response.status === expectedStatus) return;
     } catch {
       /* 还没启动 */
     }
@@ -250,20 +254,33 @@ export default async function globalSetup(): Promise<void> {
     receiverUiReceiveRoot,
   ]);
 
-  await waitForHealth(`http://127.0.0.1:${SERVER_PORT}/api/health`);
-  await waitForHealth(`http://127.0.0.1:${RECEIVER_PORT}/local/status`, 30_000).catch(() => {
-    // /local/status 需要凭证，这里只确认端口已经监听
-  });
+  await Promise.all([
+    waitForHealth(`http://127.0.0.1:${SERVER_PORT}/api/health`),
+    // /local/status 需要凭证，401 表示接收端已经就绪；两个实例都必须启动成功。
+    waitForHealth(`http://127.0.0.1:${RECEIVER_PORT}/local/status`, 30_000, 401),
+    waitForHealth(`http://127.0.0.1:${RECEIVER_UI_PORT}/local/status`, 30_000, 401),
+  ]);
 
-  const serverConfig = JSON.parse(
-    fs.readFileSync(path.join(serverData, 'server.json'), 'utf-8'),
-  ) as { admin_token: string };
-  const receiverConfig = JSON.parse(
-    fs.readFileSync(path.join(receiverData, 'receiver.json'), 'utf-8'),
-  ) as { admin_token: string };
-  const receiverUiConfig = JSON.parse(
-    fs.readFileSync(path.join(receiverUiData, 'receiver.json'), 'utf-8'),
-  ) as { admin_token: string };
+  async function readConfig(directory: string, name: string): Promise<{ admin_token: string }> {
+    const file = path.join(directory, name);
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
+      try {
+        const config = JSON.parse(fs.readFileSync(file, 'utf-8')) as { admin_token?: string };
+        if (config.admin_token) return config as { admin_token: string };
+      } catch {
+        // The service may still be writing its startup configuration.
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new Error(`等待服务配置文件就绪超时：${file}`);
+  }
+
+  const [serverConfig, receiverConfig, receiverUiConfig] = await Promise.all([
+    readConfig(serverData, 'server.json'),
+    readConfig(receiverData, 'receiver.json'),
+    readConfig(receiverUiData, 'receiver.json'),
+  ]);
 
   const tokenCheck = await fetch(`http://127.0.0.1:${SERVER_PORT}/api/admin/status`, {
     headers: { Authorization: `Bearer ${serverConfig.admin_token}` },
@@ -274,11 +291,11 @@ export default async function globalSetup(): Promise<void> {
     );
   }
 
-  const receiverUiPort = 18803;
   const receiverUi = await startStaticServer(
     path.join(projectRoot, 'web', 'dist', 'receiver'),
-    receiverUiPort,
+    0,
   );
+  const receiverUiPort = (receiverUi.address() as import('node:net').AddressInfo).port;
   (globalThis as { __glxStaticServer?: http.Server }).__glxStaticServer = receiverUi;
 
   const state: E2EState = {

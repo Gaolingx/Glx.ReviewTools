@@ -75,12 +75,10 @@ pub async fn device_events(
 ) -> ApiResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
     let device = auth::identify_device(&state, &headers, query.token.as_deref())?;
     let _ = state.with_db(|db| db.touch_device(&device.id));
-    Ok(Sse::new(event_stream(
-        state,
-        device.id.clone(),
-        Some(device.id),
-    ))
-    .keep_alive(KeepAlive::new().interval(std::time::Duration::from_secs(15))))
+    Ok(
+        Sse::new(event_stream(state, device.id.clone(), Some(device.id)))
+            .keep_alive(KeepAlive::new().interval(std::time::Duration::from_secs(15))),
+    )
 }
 
 #[allow(dead_code)]

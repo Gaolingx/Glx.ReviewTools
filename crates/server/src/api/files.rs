@@ -41,16 +41,18 @@ pub async fn serve_file(
         state.with_db(|db| {
             let file = db.get_file(&file_id)?;
             if !db.is_assigned(&file.version_id, &device.id)? {
-                return Err(ApiError::Forbidden("这个文件不属于分配给这台设备的审核任务。".into()));
+                return Err(ApiError::Forbidden(
+                    "这个文件不属于分配给这台设备的审核任务。".into(),
+                ));
             }
             Ok(file)
         })?
     };
 
     let path = std::path::PathBuf::from(&file.storage_path);
-    let metadata = tokio::fs::metadata(&path).await.map_err(|_| {
-        ApiError::NotFound("文件内容缺失，请让创作者重新提交这个版本。".into())
-    })?;
+    let metadata = tokio::fs::metadata(&path)
+        .await
+        .map_err(|_| ApiError::NotFound("文件内容缺失，请让创作者重新提交这个版本。".into()))?;
     let total = metadata.len();
 
     let range_header = headers
@@ -110,7 +112,11 @@ pub async fn serve_file(
             HeaderValue::from_str(&format!("bytes {start}-{end}/{total}")).unwrap(),
         );
     }
-    let disposition = if wants_download { "attachment" } else { "inline" };
+    let disposition = if wants_download {
+        "attachment"
+    } else {
+        "inline"
+    };
     let encoded_name = urlencode(&file.name);
     headers_mut.insert(
         header::CONTENT_DISPOSITION,

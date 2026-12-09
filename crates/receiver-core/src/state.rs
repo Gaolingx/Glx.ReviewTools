@@ -127,7 +127,8 @@ impl ReceiverState {
     }
 
     pub fn persist_deliveries(&self) {
-        let mut list: Vec<DeliveryState> = self.deliveries.lock().unwrap().values().cloned().collect();
+        let mut list: Vec<DeliveryState> =
+            self.deliveries.lock().unwrap().values().cloned().collect();
         list.sort_by(|a, b| b.created_at.cmp(&a.created_at));
         write_json(&self.data_dir.join("deliveries.json"), &list);
     }

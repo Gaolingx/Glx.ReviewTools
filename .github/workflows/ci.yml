@@ -1,0 +1,92 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      CI: 'true'
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: '1'
+      E2E_KEEP: '0'
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install frontend dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Check frontend types
+        working-directory: web
+        run: npm run typecheck
+
+      # Tauri and the server need the built frontend before Cargo checks/builds.
+      - name: Build frontend
+        working-directory: web
+        run: npm run build
+
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check
+
+      - name: Lint Rust workspace
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Test Rust workspace
+        run: cargo test --workspace --locked
+
+      # Build normal debug binaries (cargo test alone does not provide E2E services).
+      - name: Build Rust workspace and E2E services
+        run: cargo build --workspace --locked
+
+      - name: Install Chromium
+        working-directory: web
+        run: npx playwright install chromium
+
+      - name: Run Chromium E2E tests
+        working-directory: web
+        run: npm run test:e2e
+
+      - name: Upload E2E failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-windows-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: ignore
+          include-hidden-files: false
+          path: |
+            web/playwright-report/
+            web/test-results/
+            !**/.e2e-state.json
+            !**/.glx-review/**
+            !**/server.json
+            !**/receiver.json

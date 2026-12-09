@@ -42,7 +42,12 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(data_dir: PathBuf, config: ServerConfig, port: u16, web_root: Option<PathBuf>) -> std::sync::Arc<AppState> {
+    pub fn new(
+        data_dir: PathBuf,
+        config: ServerConfig,
+        port: u16,
+        web_root: Option<PathBuf>,
+    ) -> std::sync::Arc<AppState> {
         let (events, _) = broadcast::channel(256);
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(120))
@@ -76,9 +81,9 @@ impl AppState {
     /// 在同步闭包中访问当前工作区数据库；未选择工作区时给出明确提示。
     pub fn with_db<R>(&self, f: impl FnOnce(&WorkspaceDb) -> ApiResult<R>) -> ApiResult<R> {
         let guard = self.db.lock().unwrap();
-        let db = guard
-            .as_ref()
-            .ok_or_else(|| ApiError::BadRequest("尚未选择工作区，请先在页面上选择工作区。".into()))?;
+        let db = guard.as_ref().ok_or_else(|| {
+            ApiError::BadRequest("尚未选择工作区，请先在页面上选择工作区。".into())
+        })?;
         f(db)
     }
 
