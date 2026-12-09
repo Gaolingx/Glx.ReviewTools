@@ -1,9 +1,13 @@
-use std::path::PathBuf;
 use std::sync::Arc;
+
+#[cfg(desktop)]
+use std::path::PathBuf;
 
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
+#[cfg(desktop)]
 use tauri_plugin_dialog::{DialogExt, FilePath};
+#[cfg(desktop)]
 use tauri_plugin_opener::OpenerExt;
 
 pub struct ServiceInfo {
@@ -29,6 +33,7 @@ fn get_server_info(state: State<'_, ServiceInfo>) -> ServiceInfoPayload {
     }
 }
 
+#[cfg(desktop)]
 fn to_path(file: FilePath) -> Option<PathBuf> {
     match file {
         FilePath::Path(path) => Some(path),
@@ -36,6 +41,7 @@ fn to_path(file: FilePath) -> Option<PathBuf> {
     }
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 async fn pick_folder(app: AppHandle, title: String) -> Result<Option<String>, String> {
     let (sender, receiver) = tokio::sync::oneshot::channel();
@@ -49,6 +55,14 @@ async fn pick_folder(app: AppHandle, title: String) -> Result<Option<String>, St
     Ok(path.map(|p| p.to_string_lossy().to_string()))
 }
 
+/// 移动端没有文件夹选择器，返回空让界面按“未选择”处理。
+#[cfg(mobile)]
+#[tauri::command]
+async fn pick_folder(_app: AppHandle, _title: String) -> Result<Option<String>, String> {
+    Ok(None)
+}
+
+#[cfg(desktop)]
 #[tauri::command]
 fn open_path(app: AppHandle, path: String) -> Result<(), String> {
     app.opener()
@@ -56,6 +70,13 @@ fn open_path(app: AppHandle, path: String) -> Result<(), String> {
         .map_err(|err| err.to_string())
 }
 
+#[cfg(mobile)]
+#[tauri::command]
+fn open_path(_app: AppHandle, _path: String) -> Result<(), String> {
+    Err("移动端不支持打开本地文件夹".to_string())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())

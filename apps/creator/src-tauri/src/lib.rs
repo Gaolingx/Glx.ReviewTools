@@ -36,6 +36,7 @@ fn to_path(file: FilePath) -> Option<PathBuf> {
     }
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 async fn pick_folder(app: AppHandle, title: String) -> Result<Option<String>, String> {
     let (sender, receiver) = tokio::sync::oneshot::channel();
@@ -47,6 +48,13 @@ async fn pick_folder(app: AppHandle, title: String) -> Result<Option<String>, St
         });
     let path = receiver.await.map_err(|err| err.to_string())?;
     Ok(path.map(|p| p.to_string_lossy().to_string()))
+}
+
+/// 移动端没有文件夹选择器，返回空让界面按“未选择”处理。
+#[cfg(mobile)]
+#[tauri::command]
+async fn pick_folder(_app: AppHandle, _title: String) -> Result<Option<String>, String> {
+    Ok(None)
 }
 
 #[tauri::command]
@@ -71,11 +79,18 @@ async fn pick_files(app: AppHandle, title: String) -> Result<Vec<String>, String
         .collect())
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 fn open_path(app: AppHandle, path: String) -> Result<(), String> {
     app.opener()
         .open_path(path, None::<&str>)
         .map_err(|err| err.to_string())
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+fn open_path(_app: AppHandle, _path: String) -> Result<(), String> {
+    Err("移动端不支持打开本地文件夹".to_string())
 }
 
 #[tauri::command]
@@ -85,6 +100,7 @@ fn open_url(app: AppHandle, url: String) -> Result<(), String> {
         .map_err(|err| err.to_string())
 }
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())

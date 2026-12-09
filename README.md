@@ -30,7 +30,7 @@
 
 ## 快速开始（开发与构建）
 
-需要：Rust 工具链、Node.js 20+。
+需要：Rust 工具链、Node.js 20+。构建 Tauri 安装包还需要 Tauri CLI（`cargo install tauri-cli --locked`）。
 
 ```bash
 # 1. 构建前端（桌面端会在编译时把前端打包进可执行文件）
@@ -105,6 +105,33 @@ cd web && npx playwright test   # 浏览器：28 个用例（完整流程 / 接�
 ```
 
 当前结果：后端 12 / 12 通过，浏览器 28 / 28 通过，类型检查与生产构建通过。测试范围、覆盖缺口与尚未验证的部分见 [docs/测试报告.md](docs/测试报告.md)。
+
+## 桌面与 Android 安装包
+
+在 Windows 主机安装 Rust、Node.js 和 Tauri CLI 后，可从 `web` 目录生成创作者端与接收端的 MSI、NSIS 安装包：
+
+```bash
+cd web
+npm ci
+npm run package:creator:windows
+npm run package:receiver:windows
+```
+
+Windows 安装包会携带 WebView2 离线安装器。安装时不需要从公网下载 WebView2，但安装包体积会增加。
+
+Android 构建需要 JDK 21、Android SDK 37.0、build-tools 37.0.0、NDK 29.0.13846066 和 Rust Android targets（`aarch64-linux-android`、`armv7-linux-androideabi`、`i686-linux-android`、`x86_64-linux-android`）。构建前需设置 `JAVA_HOME`、`ANDROID_HOME` 和 `NDK_HOME`。首次构建前，在 `web` 目录执行：
+
+```bash
+npm ci
+npm run android:init:creator
+npm run android:init:receiver
+npm run package:creator:android
+npm run package:receiver:android
+```
+
+Android 命令会生成可安装的调试 APK。Windows 与 Android 的完整打包也可通过 GitHub Actions 的 `Package` 手动工作流执行并下载构建产物。
+
+macOS 与 iOS 打包和真机验证暂列待办；目前没有可验证的 macOS 主机。
 
 ## 文档
 

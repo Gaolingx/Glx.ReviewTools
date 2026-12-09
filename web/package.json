@@ -11,6 +11,12 @@
     "build:creator": "vite build --mode creator",
     "build:review": "vite build --mode review",
     "build:receiver": "vite build --mode receiver",
+    "package:creator:windows": "npm run build:creator && cd ../apps/creator && cargo tauri build --bundles nsis,msi",
+    "package:receiver:windows": "npm run build:receiver && cd ../apps/receiver && cargo tauri build --bundles nsis,msi",
+    "android:init:creator": "cd ../apps/creator && cargo tauri android init",
+    "android:init:receiver": "cd ../apps/receiver && cargo tauri android init",
+    "package:creator:android": "npm run build:creator && cd ../apps/creator && cargo clean -p tauri --target aarch64-linux-android --target armv7-linux-androideabi --target i686-linux-android --target x86_64-linux-android && cargo tauri android build --debug --apk",
+    "package:receiver:android": "npm run build:receiver && cd ../apps/receiver && cargo clean -p tauri --target aarch64-linux-android --target armv7-linux-androideabi --target i686-linux-android --target x86_64-linux-android && cargo tauri android build --debug --apk",
     "typecheck": "tsc --noEmit",
     "test:e2e": "playwright test"
   },
